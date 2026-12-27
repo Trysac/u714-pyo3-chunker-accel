@@ -64,6 +64,12 @@ pub fn parse_blocks(input: &str) -> Vec<Block> {
             i = end + 1;
             continue;
         }
+        if is_indented_code(lines[i]) {
+            let end = indented_code_end(&lines, i);
+            blocks.push(make_block(BlockKind::Code, 0, start_line, end + 1));
+            i = end + 1;
+            continue;
+        }
         if is_hr(lines[i]) {
             blocks.push(make_block(BlockKind::Hr, 0, start_line, start_line));
             i += 1;
@@ -196,8 +202,7 @@ fn paragraph_end(lines: &[&str], start: usize) -> usize {
             || atx_heading_level(lines[j]).is_some()
             || fence_info(lines[j]).is_some()
             || is_hr(lines[j])
-            || is_list_item(lines[j])
-            || is_table_delimiter(lines[j])
+            || list_interrupts_paragraph(lines[j])
             || is_setext_underline(lines[j])
             || lines[j].trim_start().starts_with('>')
         {
@@ -276,6 +281,21 @@ fn is_hr(line: &str) -> bool {
     count >= 3
 }
 
+/// A list item interrupts a paragraph only when it has content and is a
+/// bullet or an ordered item numbered `1`, matching smart-chunker.
+fn list_interrupts_paragraph(line: &str) -> bool {
+    if !is_list_item(line) {
+        return false;
+    }
+    let trimmed = line.trim_start();
+    if trimmed.starts_with(['-', '+', '*']) {
+        return !trimmed[1..].trim().is_empty();
+    }
+    let digits: String = trimmed.chars().take_while(char::is_ascii_digit).collect();
+    let rest = &trimmed[digits.len() + 1..];
+    digits == "1" && !rest.trim().is_empty()
+}
+
 fn is_list_item(line: &str) -> bool {
     let trimmed = line.trim_start();
     if trimmed.is_empty() {
@@ -351,6 +371,32 @@ fn is_table_delimiter(line: &str) -> bool {
     has_dash
 }
 
+fn is_indented_code(line: &str) -> bool {
+    line.starts_with("    ") || line.starts_with('\t')
+}
+
+/// Ends an indented code block at its last indented non-blank line; blank lines inside
+/// it do not end it, matching smart-chunker.
+fn indented_code_end(lines: &[&str], start: usize) -> usize {
+    let mut last = start;
+    for (j, line) in lines.iter().enumerate().skip(start + 1) {
+        if is_indented_code(line) && !line.trim().is_empty() {
+            last = j;
+        } else if !line.trim().is_empty() {
+            break;
+        }
+    }
+    last
+}
+
+/// Counts the cells of a table row after dropping its outer pipes, as smart-chunker does.
+fn table_columns(line: &str) -> usize {
+    let body = line.trim();
+    let body = body.strip_prefix('|').unwrap_or(body);
+    let body = body.strip_suffix('|').unwrap_or(body);
+    split_table_row(body).len()
+}
+
 fn table_end(lines: &[&str], start: usize) -> Option<usize> {
     if start + 1 >= lines.len() {
         return None;
@@ -359,6 +405,9 @@ fn table_end(lines: &[&str], start: usize) -> Option<usize> {
         return None;
     }
     if !is_table_delimiter(lines[start + 1]) {
+        return None;
+    }
+    if table_columns(lines[start]) != table_columns(lines[start + 1]) {
         return None;
     }
     let mut end = start + 1;

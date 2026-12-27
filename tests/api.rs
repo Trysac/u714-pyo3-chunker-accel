@@ -331,7 +331,7 @@ fn parse_blocks_atx_heading_rules() {
     assert_eq!(blocks[0].kind, BlockKind::Heading);
     assert_eq!(blocks[0].level, 1);
     assert_eq!(blocks[1].kind, BlockKind::Paragraph);
-    assert_eq!(blocks[2].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[2].kind, BlockKind::Code);
 }
 
 #[test]
@@ -676,4 +676,39 @@ fn trailing_heading_only_section_is_its_own_chunk() {
     let chunks = chunk_markdown("text\n\n## End", ChunkOptions::default()).unwrap();
     let texts: Vec<&str> = chunks.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(texts, vec!["text", "## End"]);
+}
+
+fn block_kind_str(kind: BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Heading => "heading",
+        BlockKind::Paragraph => "paragraph",
+        BlockKind::List => "list",
+        BlockKind::Code => "code",
+        BlockKind::Table => "table",
+        BlockKind::Blockquote => "blockquote",
+        BlockKind::Hr => "hr",
+    }
+}
+
+#[test]
+fn parse_blocks_interrupts_paragraphs_like_smart_chunker() {
+    let kinds = |text: &str| -> Vec<&'static str> {
+        parse_blocks(text)
+            .iter()
+            .map(|b| block_kind_str(b.kind))
+            .collect()
+    };
+    assert_eq!(kinds("para\n- item"), vec!["paragraph", "list"]);
+    assert_eq!(kinds("para\n2. y"), vec!["paragraph"]);
+    assert_eq!(kinds("para\n***"), vec!["paragraph", "hr"]);
+    assert_eq!(kinds("| a | b |\n| --- |\n"), vec!["paragraph"]);
+    assert_eq!(
+        kinds("text\n> q\n\n* * *"),
+        vec!["paragraph", "blockquote", "hr"]
+    );
+    let code: Vec<(&str, usize)> = parse_blocks("    a\n\n    b\ntext")
+        .iter()
+        .map(|b| (block_kind_str(b.kind), b.end_line))
+        .collect();
+    assert_eq!(code, vec![("code", 3), ("paragraph", 4)]);
 }
