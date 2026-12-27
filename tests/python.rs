@@ -71,15 +71,27 @@ fn assert_chunk_and_options(locals: &Bound<'_, PyDict>) {
 }
 
 fn assert_blocks_and_errors(locals: &Bound<'_, PyDict>) {
-    let block_info: (usize, String, u32, usize, usize, String, u32, usize, usize) =
-        local!(locals, "block_info");
+    let block_info: (
+        usize,
+        String,
+        Option<u32>,
+        usize,
+        usize,
+        String,
+        Option<u32>,
+        usize,
+        usize,
+    ) = local!(locals, "block_info");
     assert_eq!(block_info.0, 2);
     assert_eq!(block_info.1, "heading");
-    assert_eq!(block_info.2, 1);
+    assert_eq!(block_info.2, Some(1));
     assert_eq!(block_info.3, 1);
     assert_eq!(block_info.4, 1);
     assert_eq!(block_info.5, "paragraph");
-    assert_eq!(block_info.6, 0);
+    assert_eq!(
+        block_info.6, None,
+        "Block.level must be None for non-headings"
+    );
     assert_eq!(block_info.7, 3);
     assert_eq!(block_info.8, 3);
 
@@ -129,6 +141,67 @@ fn assert_counter(locals: &Bound<'_, PyDict>) {
     assert_eq!(name, "ChunkerError");
 }
 
+fn run_option_validation(py: Python<'_>) -> Bound<'_, PyDict> {
+    let module = py.import("pyo3_chunker_accel").unwrap();
+    let globals = PyDict::new(py);
+    for name in ["chunk_markdown", "ChunkOptions", "parse_blocks"] {
+        globals
+            .set_item(name, module.getattr(name).unwrap())
+            .unwrap();
+    }
+    let code = concat!(
+        "bad_kwargs = [\n",
+        "    {'overlap_tokens': 512},\n",
+        "    {'max_tokens': 0},\n",
+        "    {'min_tokens': 600},\n",
+        "    {'overlap_tokens': -1},\n",
+        "    {'min_tokens': -1},\n",
+        "    {'respect_headings_level': 7},\n",
+        "    {'max_chars': 0},\n",
+        "    {'max_tokens': True},\n",
+        "    {'max_tokens': 1.5},\n",
+        "]\n",
+        "option_codes = []\n",
+        "for kw in bad_kwargs:\n",
+        "    try:\n",
+        "        ChunkOptions(**kw)\n",
+        "        option_codes.append(None)\n",
+        "    except Exception as e:\n",
+        "        option_codes.append((getattr(e, 'code', None), isinstance(e, ValueError)))\n",
+        "try:\n",
+        "    chunk_markdown(123)\n",
+        "    bad_text_code = None\n",
+        "except Exception as e:\n",
+        "    bad_text_code = getattr(e, 'code', None)\n",
+        "try:\n",
+        "    parse_blocks('x' * 10_000_001)\n",
+        "    big_code = None\n",
+        "except Exception as e:\n",
+        "    big_code = getattr(e, 'code', None)\n",
+    );
+    let builtins = py.import("builtins").unwrap();
+    builtins
+        .call_method1("exec", (code, globals.clone()))
+        .unwrap();
+    globals
+}
+
+fn assert_option_validation(locals: &Bound<'_, PyDict>) {
+    let codes: Vec<Option<(String, bool)>> = local!(locals, "option_codes");
+    assert_eq!(codes.len(), 9);
+    for (index, code) in codes.iter().enumerate() {
+        assert_eq!(
+            code.as_ref(),
+            Some(&("invalid_options".to_string(), true)),
+            "bad option case {index} must raise ChunkerError(invalid_options) and ValueError"
+        );
+    }
+    let bad_text: String = local!(locals, "bad_text_code");
+    assert_eq!(bad_text, "invalid_options");
+    let big: String = local!(locals, "big_code");
+    assert_eq!(big, "input_too_large");
+}
+
 #[test]
 fn python_module_works() {
     pyo3::append_to_inittab!(pyo3_chunker_accel);
@@ -140,5 +213,7 @@ fn python_module_works() {
         assert_blocks_and_errors(&locals);
         let counter_locals = run_counter_code(py);
         assert_counter(&counter_locals);
+        let validation_locals = run_option_validation(py);
+        assert_option_validation(&validation_locals);
     });
 }

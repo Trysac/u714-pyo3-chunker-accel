@@ -2,8 +2,9 @@
 
 use pyo3::PyRef;
 use pyo3::create_exception;
-use pyo3::exceptions::PyException;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyBool;
 
 use crate::blocks::{Block, BlockKind, parse_blocks as rust_parse_blocks};
 use crate::chunk::{
@@ -17,7 +18,7 @@ use std::cell::RefCell;
 create_exception!(
     pyo3_chunker_accel,
     ChunkerError,
-    PyException,
+    PyValueError,
     "Raised when chunking fails; `code` holds the machine-readable error code."
 );
 
@@ -30,23 +31,35 @@ struct PyChunkOptions {
 #[pymethods]
 impl PyChunkOptions {
     #[new]
-    #[pyo3(signature = (max_tokens=512, overlap_tokens=64, min_tokens=32, respect_headings_level=2, max_chars=10_000_000))]
+    #[pyo3(signature = (max_tokens=None, overlap_tokens=None, min_tokens=None, respect_headings_level=None, max_chars=None))]
     fn new(
-        max_tokens: usize,
-        overlap_tokens: usize,
-        min_tokens: usize,
-        respect_headings_level: u32,
-        max_chars: usize,
-    ) -> Self {
-        Self {
-            inner: ChunkOptions {
-                max_tokens,
+        py: Python<'_>,
+        max_tokens: Option<&Bound<'_, PyAny>>,
+        overlap_tokens: Option<&Bound<'_, PyAny>>,
+        min_tokens: Option<&Bound<'_, PyAny>>,
+        respect_headings_level: Option<&Bound<'_, PyAny>>,
+        max_chars: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let defaults = ChunkOptions::default();
+        let inner = ChunkOptions {
+            max_tokens: int_arg(py, max_tokens, "max_tokens", defaults.max_tokens)?,
+            overlap_tokens: int_arg(
+                py,
                 overlap_tokens,
-                min_tokens,
+                "overlap_tokens",
+                defaults.overlap_tokens,
+            )?,
+            min_tokens: int_arg(py, min_tokens, "min_tokens", defaults.min_tokens)?,
+            respect_headings_level: int_arg(
+                py,
                 respect_headings_level,
-                max_chars,
-            },
-        }
+                "respect_headings_level",
+                defaults.respect_headings_level,
+            )?,
+            max_chars: int_arg(py, max_chars, "max_chars", defaults.max_chars)?,
+        };
+        inner.validate().map_err(|e| to_py_err(py, &e))?;
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -140,8 +153,11 @@ impl PyBlock {
         }
     }
     #[getter]
-    fn level(&self) -> u32 {
-        self.inner.level
+    fn level(&self) -> Option<u32> {
+        match self.inner.kind {
+            BlockKind::Heading => Some(self.inner.level),
+            _ => None,
+        }
     }
     #[getter]
     fn start_line(&self) -> usize {
@@ -153,14 +169,44 @@ impl PyBlock {
     }
 }
 
+/// Extracts the Markdown source, which must be a `str`.
+fn source_arg<'a>(py: Python<'_>, text: &'a Bound<'_, PyAny>) -> PyResult<&'a str> {
+    text.extract::<&str>()
+        .map_err(|_| bad_option(py, "text must be a str".to_string()))
+}
+
+/// Extracts an integer option; `None` or an absent value keeps `default`.
+fn int_arg<T: TryFrom<i64>>(
+    py: Python<'_>,
+    value: Option<&Bound<'_, PyAny>>,
+    name: &str,
+    default: T,
+) -> PyResult<T> {
+    let Some(value) = value.filter(|v| !v.is_none()) else {
+        return Ok(default);
+    };
+    if value.is_instance_of::<PyBool>() {
+        return Err(bad_option(py, format!("{name} must be an int, not bool")));
+    }
+    let raw: i64 = value
+        .extract()
+        .map_err(|_| bad_option(py, format!("{name} must be an int")))?;
+    T::try_from(raw).map_err(|_| bad_option(py, format!("{name} is out of range")))
+}
+
+fn bad_option(py: Python<'_>, message: String) -> PyErr {
+    to_py_err(py, &RustChunkerError::invalid_options(message))
+}
+
 #[pyfunction]
 #[pyo3(signature = (text, options=None, counter=None))]
 fn chunk_markdown(
     py: Python<'_>,
-    text: &str,
+    text: &Bound<'_, PyAny>,
     options: Option<PyRef<'_, PyChunkOptions>>,
     counter: Option<Bound<'_, PyAny>>,
 ) -> PyResult<Vec<PyChunk>> {
+    let text = source_arg(py, text)?;
     let opts = options.map(|o| o.inner).unwrap_or_default();
     let Some(counter) = counter else {
         return into_py_chunks(py, rust_chunk_markdown(text, opts));
@@ -220,11 +266,18 @@ fn default_token_counter(text: &str) -> usize {
 }
 
 #[pyfunction]
-fn parse_blocks(text: &str) -> Vec<PyBlock> {
-    rust_parse_blocks(text)
+fn parse_blocks(py: Python<'_>, text: &Bound<'_, PyAny>) -> PyResult<Vec<PyBlock>> {
+    let text = source_arg(py, text)?;
+    let limit = ChunkOptions::default().max_chars;
+    let chars = text.chars().count();
+    if chars > limit {
+        let message = format!("input has {chars} chars, exceeding max_chars={limit}");
+        return Err(to_py_err(py, &RustChunkerError::input_too_large(message)));
+    }
+    Ok(rust_parse_blocks(text)
         .into_iter()
         .map(|b| PyBlock { inner: b })
-        .collect()
+        .collect())
 }
 
 /// Python module entry point.

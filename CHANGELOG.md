@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `ChunkOptions` validates every argument: non-integers, `bool`, negatives, zero `max_tokens`/`max_chars` and `respect_headings_level` outside 1-6 raise `ChunkerError` with code `invalid_options`.
+- `Block.level` returns `None` for non-heading blocks.
+- `chunk_markdown` and `parse_blocks` raise `ChunkerError` with code `invalid_options` when the text is not a `str`; `parse_blocks` raises `input_too_large` above 10,000,000 characters.
+- `ChunkerError` subclasses `ValueError`.
+
 ### Added
 
 - `chunk_markdown` accepts an optional `counter` callable for token counting; invalid counters raise `ChunkerError` with code `invalid_counter`.

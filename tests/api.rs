@@ -563,3 +563,54 @@ fn unclosed_multiline_code_fence_does_not_duplicate_last_line() {
         assert!(chunk.tokens <= opts.max_tokens);
     }
 }
+
+#[test]
+fn validate_rejects_zero_max_tokens() {
+    let opts = ChunkOptions {
+        max_tokens: 0,
+        overlap_tokens: 0,
+        min_tokens: 0,
+        ..ChunkOptions::default()
+    };
+    let err = opts.validate().unwrap_err();
+    assert_eq!(err.code(), "invalid_options");
+}
+
+#[test]
+fn validate_rejects_zero_max_chars() {
+    let opts = ChunkOptions {
+        max_chars: 0,
+        ..ChunkOptions::default()
+    };
+    let err = opts.validate().unwrap_err();
+    assert_eq!(err.code(), "invalid_options");
+    assert!(err.to_string().contains("max_chars"));
+}
+
+#[test]
+fn validate_rejects_heading_level_outside_one_to_six() {
+    for level in [0, 7] {
+        let opts = ChunkOptions {
+            respect_headings_level: level,
+            ..ChunkOptions::default()
+        };
+        let err = opts.validate().unwrap_err();
+        assert_eq!(err.code(), "invalid_options");
+        assert!(err.to_string().contains("respect_headings_level"));
+    }
+}
+
+#[test]
+fn validate_accepts_default_options() {
+    assert!(ChunkOptions::default().validate().is_ok());
+}
+
+#[test]
+fn chunk_markdown_rejects_zero_max_chars_as_invalid_options() {
+    let opts = ChunkOptions {
+        max_chars: 0,
+        ..ChunkOptions::default()
+    };
+    let err = chunk_markdown("", opts).unwrap_err();
+    assert_eq!(err.code(), "invalid_options");
+}

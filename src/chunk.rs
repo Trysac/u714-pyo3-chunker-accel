@@ -33,6 +33,44 @@ impl Default for ChunkOptions {
     }
 }
 
+impl ChunkOptions {
+    /// Checks that the options are internally consistent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChunkerError::invalid_options`] if `max_tokens` or `max_chars` is zero,
+    /// `respect_headings_level` is outside `1..=6`, `overlap_tokens >= max_tokens`,
+    /// or `min_tokens > max_tokens`.
+    pub fn validate(&self) -> Result<(), ChunkerError> {
+        if self.max_tokens == 0 {
+            return Err(ChunkerError::invalid_options(
+                "max_tokens must be greater than 0",
+            ));
+        }
+        if self.max_chars == 0 {
+            return Err(ChunkerError::invalid_options(
+                "max_chars must be greater than 0",
+            ));
+        }
+        if !(1..=6).contains(&self.respect_headings_level) {
+            return Err(ChunkerError::invalid_options(
+                "respect_headings_level must be between 1 and 6",
+            ));
+        }
+        if self.overlap_tokens >= self.max_tokens {
+            return Err(ChunkerError::invalid_options(
+                "overlap_tokens must be less than max_tokens",
+            ));
+        }
+        if self.min_tokens > self.max_tokens {
+            return Err(ChunkerError::invalid_options(
+                "min_tokens must be <= max_tokens",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Kind of a chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkKind {
@@ -148,16 +186,7 @@ pub fn chunk_markdown_with_counter(
     options: ChunkOptions,
     count: &dyn Fn(&str) -> usize,
 ) -> Result<Vec<Chunk>, ChunkerError> {
-    if options.overlap_tokens >= options.max_tokens {
-        return Err(ChunkerError::invalid_options(
-            "overlap_tokens must be less than max_tokens",
-        ));
-    }
-    if options.min_tokens > options.max_tokens {
-        return Err(ChunkerError::invalid_options(
-            "min_tokens must be <= max_tokens",
-        ));
-    }
+    options.validate()?;
     let char_count = text.chars().count();
     if char_count > options.max_chars {
         return Err(ChunkerError::input_too_large(format!(
