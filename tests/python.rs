@@ -217,3 +217,37 @@ fn python_module_works() {
         assert_option_validation(&validation_locals);
     });
 }
+
+fn run_metadata_code(py: Python<'_>) -> Bound<'_, PyDict> {
+    let module = py.import("pyo3_chunker_accel").unwrap();
+    let globals = PyDict::new(py);
+    globals.set_item("pyo3_chunker_accel", module).unwrap();
+    let code = concat!(
+        "import logging\n",
+        "log = logging.getLogger('pyo3_chunker_accel')\n",
+        "has_null_handler = any(isinstance(h, logging.NullHandler) for h in log.handlers)\n",
+        "version = pyo3_chunker_accel.__version__\n",
+    );
+    let builtins = py.import("builtins").unwrap();
+    builtins
+        .call_method1("exec", (code, globals.clone()))
+        .unwrap();
+    globals
+}
+
+#[test]
+fn python_module_metadata() {
+    pyo3::append_to_inittab!(pyo3_chunker_accel);
+    Python::initialize();
+
+    Python::attach(|py| {
+        let locals = run_metadata_code(py);
+        let version: String = local!(&locals, "version");
+        assert_eq!(version, "0.1.0");
+        let has_null: bool = local!(&locals, "has_null_handler");
+        assert!(
+            has_null,
+            "module logger must have a NullHandler and no other configuration"
+        );
+    });
+}

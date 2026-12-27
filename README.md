@@ -42,6 +42,9 @@ chunks = pyo3_chunker_accel.chunk_markdown(
 
 # Token counter
 print(pyo3_chunker_accel.default_token_counter("hello world"))  # 3
+
+# Package version
+print(pyo3_chunker_accel.__version__)  # 0.1.0
 ```
 
 A non-callable `counter`, or one that raises or returns a non-integer, raises `ChunkerError`

@@ -291,6 +291,10 @@ fn parse_blocks(py: Python<'_>, text: &Bound<'_, PyAny>) -> PyResult<Vec<PyBlock
 /// Returns an error if a function, class or exception cannot be registered.
 #[pymodule]
 pub fn pyo3_chunker_accel(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    let logging = m.py().import("logging")?;
+    let logger = logging.call_method1("getLogger", ("pyo3_chunker_accel",))?;
+    logger.call_method1("addHandler", (logging.getattr("NullHandler")?.call0()?,))?;
     m.add_function(wrap_pyfunction!(chunk_markdown, m)?)?;
     m.add_function(wrap_pyfunction!(default_token_counter, m)?)?;
     m.add_function(wrap_pyfunction!(parse_blocks, m)?)?;
