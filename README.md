@@ -59,6 +59,15 @@ chunks = pyo3_chunker_accel.chunk_markdown("x" * 400, pyo3_chunker_accel.ChunkOp
 assert all("forced" in c.kinds for c in chunks)
 ```
 
+## Block rules
+
+`parse_blocks` follows smart-chunker's block boundaries (see ADR 0006):
+
+- A table needs a header row and a delimiter row with the same number of cells. A table line never interrupts a paragraph.
+- A line indented by four spaces or a tab is an indented code block, checked before headings and lists.
+- A list item interrupts a paragraph when it has content, or when it is an ordered item numbered `1`.
+- Headings are never split across chunks (ADR 0005).
+
 ## How to verify
 
 Run the test suite:
