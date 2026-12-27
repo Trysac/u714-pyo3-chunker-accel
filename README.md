@@ -68,6 +68,8 @@ assert all("forced" in c.kinds for c in chunks)
 - A list item interrupts a paragraph when it has content, or when it is an ordered item numbered `1`.
 - Headings are never split across chunks (ADR 0005).
 
+The original smart-chunker test suite (32 tests) was **not run** on this version. The parity rules above are the basis of the claim; they have not been checked against that suite. No speed comparison is published: the speed gain has not been measured.
+
 ## How to verify
 
 Run the test suite:
