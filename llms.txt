@@ -1,0 +1,16 @@
+# pyo3-chunker-accel
+
+> Speeds up Markdown block parsing and token-limited chunking for smart-chunker with a Rust extension for Python and the same output Rust crate `trysac-pyo3-chunker-accel`, library `pyo3_chunker_accel`, MIT licensed,
+> Rust >= 1.88 (edition 2024), standard library only.
+
+## Docs
+
+- [README](README.md): problem, install, usage example
+- [AGENTS](AGENTS.md): commands, folder map, conventions, limits
+- [Architecture](docs/ARCHITECTURE.md): shape of the crate and its public API
+- [Testing](docs/TESTING.md): how to run and extend the tests
+
+## Optional
+
+- [Stack](docs/STACK.md): tools used and discarded
+- [Changelog](CHANGELOG.md): release history
