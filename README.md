@@ -1,46 +1,54 @@
-# pyo3-chunker-accel
+# trysac-pyo3-chunker-accel
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/Trysac/u714-pyo3-chunker-accel/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u714-pyo3-chunker-accel/actions/workflows/ci.yml)
+Speeds up Markdown block parsing and token-limited chunking for [smart-chunker](https://github.com/Trysac/smart-chunker) with a Rust extension for Python. It produces the same output as the original library, so stored hashes continue to match.
 
-Speeds up Markdown block parsing and token-limited chunking for smart-chunker with a Rust extension for Python and the same output
+> **Note**: The speed gain has not been measured. Add a measured table with machine and versions before claiming any performance improvement.
 
-## Problem
+## Installation
 
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
+This package is not published yet. Build from the repository:
 
-## Install
-
-```sh
-cargo add trysac-pyo3-chunker-accel --git https://github.com/Trysac/u714-pyo3-chunker-accel
+```bash
+cargo rustc --release --lib --crate-type cdylib
 ```
 
-Requires Rust 1.88 or newer. No dependencies outside the standard library.
+Then copy the resulting shared library to a location Python can import from, for example:
+
+- **Linux**: `cp target/release/libpyo3_chunker_accel.so pyo3_chunker_accel.so`
+- **macOS**: `cp target/release/libpyo3_chunker_accel.dylib pyo3_chunker_accel.so`
+- **Windows**: `copy target\release\pyo3_chunker_accel.dll pyo3_chunker_accel.pyd`
 
 ## Usage
 
-```rust
-use pyo3_chunker_accel::{Error, normalize};
+```python
+import pyo3_chunker_accel
 
-// normalize trims surrounding whitespace and lower-cases the text.
-assert_eq!(normalize("  Hello World ").as_deref(), Ok("hello world"));
+# Default options
+chunks = pyo3_chunker_accel.chunk_markdown("# A\n\nhello world\n")
+print(chunks[0].text)
+print(chunks[0].heading_path)
+print(chunks[0].sha256)
 
-// Blank input is rejected explicitly instead of returning an empty string.
-assert_eq!(pyo3_chunker_accel::normalize("   "), Err(Error::Blank));
+# Custom options
+options = pyo3_chunker_accel.ChunkOptions(max_tokens=4, overlap_tokens=2, min_tokens=0)
+chunks = pyo3_chunker_accel.chunk_markdown("Aa bb. Cc dd. Ee ff.", options)
+for c in chunks:
+    print(c.text, c.overlap_chars)
+
+# Token counter
+print(pyo3_chunker_accel.default_token_counter("hello world"))  # 3
 ```
-
-## Documentation
-
-- [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/decisions/)
-- [Testing](docs/TESTING.md) and [security](docs/SECURITY.md)
-- [Project record](docs/PROJECT.md) and [stack](docs/STACK.md)
-- [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
 
 ## How to verify
 
-Run `make ci` from the repository root. It runs the same gate as the factory and CI, and it must pass before a pull request.
+Run the test suite:
+
+```bash
+cargo test
+```
+
+All acceptance criteria are covered by integration, property, and Python embedding tests.
 
 ## License
 
-[MIT](LICENSE) (c) 2026 Miguel Gomez
+MIT

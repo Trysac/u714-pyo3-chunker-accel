@@ -1,31 +1,21 @@
 # Architecture
 
-## Purpose
+## Overview
 
-`trysac-pyo3-chunker-accel` is a small, dependency-free Rust library: Speeds up Markdown block parsing and token-limited chunking for smart-chunker with a Rust extension for Python and the same output
+`pyo3-chunker-accel` provides a Rust extension for Python that accelerates Markdown block parsing and token-limited chunking for `smart-chunker`. The core logic is implemented in pure Rust, with thin PyO3 bindings to expose the same API to Python.
 
-## Shape
+## Core Modules
 
-```text
-caller code --> crate pyo3_chunker_accel (src/lib.rs)
-                    |
-                    +-- pure functions, no I/O, no global mutable state
-                    +-- private modules under src/ (optional)
-```
+- `blocks`: Parses Markdown into structural blocks (`heading`, `paragraph`, `list`, `code`, `table`, `blockquote`, `hr`) with line numbers, handling CRLF/CR as LF.
+- `chunk`: Implements token-limited chunking with overlap, heading sections, and splitting strategies (sentence, word, character). Uses SHA-256 for chunk hashing.
+- `token`: Default token counter (Unicode characters / 4, rounded up).
+- `error`: Single error type `ChunkerError` with machine-readable codes `invalid_options` and `input_too_large`.
+- `python`: PyO3 bindings mapping Rust types to Python classes and functions.
 
-- **Public API**: every `pub` item reachable from `src/lib.rs`. Private modules and `pub(crate)` items
-  may change without a major version.
-- **Errors**: invalid input returns `Err` with the crate's `Error` enum (`#[non_exhaustive]`, so new
-  variants are not breaking). The library never panics on input, prints or exits.
-- **Side effects**: none. If a feature needs I/O, accept a trait (`std::io::Read` or a small custom
-  one) instead of opening resources, and record the choice in an ADR.
-- **Safety**: `unsafe` code is forbidden by the crate's lints.
+## Design Decisions
 
-## Quality contract
-
-`scripts/check` is the single definition of the gates; `fabrica.json` tells the factory and CI
-how to run it. See [TESTING.md](TESTING.md).
-
-## Decisions
-
-Architecture decisions are recorded in [decisions/](decisions/) as numbered ADRs.
+- **No unsafe code**: Rust core uses safe constructs only.
+- **Deterministic hashing**: SHA-256 via `sha2` crate, matching the reference library.
+- **Overlap semantics**: Overlap takes the last whole sentences of a paragraph/list item, up to `overlap_tokens`, and is omitted if it does not fit.
+- **Size limits**: `max_chars` limits input size to prevent memory exhaustion.
+- **Testing**: Integration tests cover acceptance criteria; property tests verify invariants and sentence splitter agreement.
