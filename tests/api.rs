@@ -1,7 +1,8 @@
 //! Integration tests for the public API.
 
 use pyo3_chunker_accel::{
-    BlockKind, ChunkKind, ChunkOptions, chunk_markdown, default_token_counter, parse_blocks,
+    BlockKind, ChunkKind, ChunkOptions, ChunkTag, chunk_markdown, default_token_counter,
+    parse_blocks,
 };
 
 #[test]
@@ -613,4 +614,45 @@ fn chunk_markdown_rejects_zero_max_chars_as_invalid_options() {
     };
     let err = chunk_markdown("", opts).unwrap_err();
     assert_eq!(err.code(), "invalid_options");
+}
+
+#[test]
+fn forced_split_pieces_all_carry_forced_kind() {
+    let opts = ChunkOptions {
+        max_tokens: 10,
+        overlap_tokens: 2,
+        min_tokens: 0,
+        ..ChunkOptions::default()
+    };
+    let chunks = chunk_markdown(&"a".repeat(400), opts).unwrap();
+    assert!(chunks.len() > 1);
+    assert!(
+        chunks
+            .iter()
+            .all(|c| c.kinds.contains(&ChunkTag::Forced) && c.tokens <= 10)
+    );
+}
+
+#[test]
+fn boundary_split_pieces_carry_split_without_forced() {
+    let para = ["a b c d e f g h i j."; 5].join(" ");
+    let opts = ChunkOptions {
+        max_tokens: 20,
+        overlap_tokens: 1,
+        min_tokens: 0,
+        ..ChunkOptions::default()
+    };
+    let chunks = chunk_markdown(&para, opts).unwrap();
+    assert!(chunks.len() > 1);
+    assert!(chunks.iter().all(|c| c.kinds.contains(&ChunkTag::Split)
+        && !c.kinds.contains(&ChunkTag::Forced)
+        && c.kinds.contains(&ChunkTag::Paragraph)));
+}
+
+#[test]
+fn whole_small_code_block_is_not_split() {
+    let chunks = chunk_markdown("```py\nc0\n```", ChunkOptions::default()).unwrap();
+    assert_eq!(chunks.len(), 1);
+    assert!(chunks[0].kinds.contains(&ChunkTag::Code));
+    assert!(!chunks[0].kinds.contains(&ChunkTag::Split));
 }

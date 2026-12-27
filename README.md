@@ -47,6 +47,15 @@ print(pyo3_chunker_accel.default_token_counter("hello world"))  # 3
 A non-callable `counter`, or one that raises or returns a non-integer, raises `ChunkerError`
 with `code == "invalid_counter"`.
 
+`Chunk.kinds` is a `frozenset` of tag names: the block kinds a chunk draws from, plus `"split"`
+when a block was divided at unit boundaries and `"forced"` when a unit was cut by characters
+because it exceeded `max_tokens`. See [ADR 0004](docs/decisions/0004-expose-chunk-kinds-as-a-set.md).
+
+```python
+chunks = pyo3_chunker_accel.chunk_markdown("x" * 400, pyo3_chunker_accel.ChunkOptions(max_tokens=10, overlap_tokens=2, min_tokens=0))
+assert all("forced" in c.kinds for c in chunks)
+```
+
 ## How to verify
 
 Run the test suite:

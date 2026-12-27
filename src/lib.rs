@@ -9,6 +9,6 @@ pub mod python;
 mod token;
 
 pub use blocks::{Block, BlockKind, parse_blocks};
-pub use chunk::{Chunk, ChunkKind, ChunkOptions, chunk_markdown, split_sentences};
+pub use chunk::{Chunk, ChunkKind, ChunkOptions, ChunkTag, chunk_markdown, split_sentences};
 pub use error::ChunkerError;
 pub use token::default_token_counter;

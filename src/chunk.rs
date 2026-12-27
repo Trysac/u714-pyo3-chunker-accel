@@ -1,5 +1,7 @@
 //! Token-limited Markdown chunking.
 
+use std::collections::BTreeSet;
+
 use sha2::{Digest, Sha256};
 
 use crate::blocks::{Block, BlockKind, fence_info, parse_blocks};
@@ -82,6 +84,64 @@ pub enum ChunkKind {
     Split,
 }
 
+/// A tag describing a chunk; a chunk carries a set of these.
+///
+/// Block tags name the Markdown blocks a chunk draws from. `Split` marks a
+/// block divided at unit boundaries (sentences, words, lines, table rows).
+/// `Forced` marks a block divided by hard character splitting because a unit
+/// was larger than `max_tokens`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ChunkTag {
+    /// Chunk contains heading text.
+    Heading,
+    /// Chunk contains paragraph text.
+    Paragraph,
+    /// Chunk contains list text.
+    List,
+    /// Chunk contains fenced or indented code.
+    Code,
+    /// Chunk contains table text.
+    Table,
+    /// Chunk contains blockquote text.
+    Blockquote,
+    /// Chunk contains a thematic break.
+    Hr,
+    /// Chunk was produced by splitting a block at unit boundaries.
+    Split,
+    /// Chunk was produced by hard character splitting.
+    Forced,
+}
+
+impl ChunkTag {
+    /// Returns the lowercase name of this tag.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Heading => "heading",
+            Self::Paragraph => "paragraph",
+            Self::List => "list",
+            Self::Code => "code",
+            Self::Table => "table",
+            Self::Blockquote => "blockquote",
+            Self::Hr => "hr",
+            Self::Split => "split",
+            Self::Forced => "forced",
+        }
+    }
+}
+
+fn tag_for_block(kind: BlockKind) -> ChunkTag {
+    match kind {
+        BlockKind::Heading => ChunkTag::Heading,
+        BlockKind::Paragraph => ChunkTag::Paragraph,
+        BlockKind::List => ChunkTag::List,
+        BlockKind::Code => ChunkTag::Code,
+        BlockKind::Table => ChunkTag::Table,
+        BlockKind::Blockquote => ChunkTag::Blockquote,
+        BlockKind::Hr => ChunkTag::Hr,
+    }
+}
+
 /// A chunk of Markdown text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chunk {
@@ -101,6 +161,8 @@ pub struct Chunk {
     pub overlap_chars: usize,
     /// How the chunk was produced.
     pub kind: ChunkKind,
+    /// Tags describing the blocks and splits the chunk draws from.
+    pub kinds: BTreeSet<ChunkTag>,
     /// Zero-based index of the chunk in the output.
     pub index: usize,
 }
@@ -151,6 +213,7 @@ struct Piece {
     text: String,
     overlap_chars: usize,
     kind: ChunkKind,
+    tags: BTreeSet<ChunkTag>,
     start_line: usize,
     end_line: usize,
     prose: bool,
@@ -293,6 +356,7 @@ fn chunk_section(
                 sha256,
                 overlap_chars: piece.overlap_chars,
                 kind: piece.kind,
+                kinds: piece.tags,
                 index: 0,
             }
         })
@@ -316,6 +380,10 @@ fn pieces_for_block(
             };
             let len = parts.len();
             let is_heading = block.kind == BlockKind::Heading;
+            let mut tags = BTreeSet::from([tag_for_block(block.kind)]);
+            if len > 1 {
+                tags.insert(ChunkTag::Forced);
+            }
             parts
                 .into_iter()
                 .enumerate()
@@ -335,6 +403,7 @@ fn pieces_for_block(
                         text: part,
                         overlap_chars: 0,
                         kind: kind_for(index, len),
+                        tags: tags.clone(),
                         start_line: block.start_line,
                         end_line: block.end_line,
                         prose: false,
@@ -354,12 +423,11 @@ fn pieces_for_block(
         BlockKind::Paragraph | BlockKind::List | BlockKind::Blockquote => {
             let block_text = extract_block_text(lines, block);
             chunk_paragraph_or_list(
+                block.kind,
                 &block_text,
-                options.max_tokens,
-                options.overlap_tokens,
+                (options.max_tokens, options.overlap_tokens),
                 prev_text,
-                block.start_line,
-                block.end_line,
+                (block.start_line, block.end_line),
                 count,
             )
         }
@@ -384,12 +452,23 @@ fn code_or_table_pieces(
     } else {
         ChunkKind::Forced
     };
+    let mut tags = BTreeSet::from([tag_for_block(block.kind)]);
+    if parts.len() > 1 {
+        tags.insert(ChunkTag::Split);
+    }
+    if block_text
+        .lines()
+        .any(|line| count(line) > options.max_tokens)
+    {
+        tags.insert(ChunkTag::Forced);
+    }
     parts
         .into_iter()
         .map(|text| Piece {
             text,
             overlap_chars: 0,
             kind,
+            tags: tags.clone(),
             start_line: block.start_line,
             end_line: block.end_line,
             prose: false,
@@ -431,6 +510,7 @@ fn merge_pieces(
                 last.text = candidate;
                 last.end_line = new_piece.end_line;
                 last.prose |= new_piece.prose;
+                last.tags.extend(new_piece.tags.iter().copied());
                 continue;
             }
         }
@@ -525,6 +605,7 @@ fn merge_small_last_chunk(
         prev.text = candidate;
         prev.end_line = last.end_line;
         prev.prose |= last.prose;
+        prev.tags.extend(last.tags.iter().copied());
     }
 }
 
@@ -742,21 +823,22 @@ fn kind_for(index: usize, len: usize) -> ChunkKind {
 struct RawFrag {
     text: String,
     join_before: Option<String>,
+    hard: bool,
 }
 
 fn chunk_paragraph_or_list(
+    block_kind: BlockKind,
     text: &str,
-    max_tokens: usize,
-    overlap_tokens: usize,
+    (max_tokens, overlap_tokens): (usize, usize),
     prev_text: Option<&str>,
-    block_start: usize,
-    block_end: usize,
+    (block_start, block_end): (usize, usize),
     count: &dyn Fn(&str) -> usize,
 ) -> Vec<Piece> {
     let raw = if count(text) <= max_tokens {
         vec![RawFrag {
             text: text.to_string(),
             join_before: None,
+            hard: false,
         }]
     } else {
         split_sentences_fitting_frags(text, max_tokens, count)
@@ -765,6 +847,13 @@ fn chunk_paragraph_or_list(
     let mut pieces: Vec<Piece> = Vec::new();
     for (index, raw_frag) in raw.into_iter().enumerate() {
         let kind = kind_for(index, len);
+        let mut tags = BTreeSet::from([tag_for_block(block_kind)]);
+        if len > 1 {
+            tags.insert(ChunkTag::Split);
+        }
+        if raw_frag.hard {
+            tags.insert(ChunkTag::Forced);
+        }
         let mut final_text = raw_frag.text;
         let mut overlap_chars = 0;
         let prev = if index == 0 {
@@ -788,6 +877,7 @@ fn chunk_paragraph_or_list(
             text: final_text,
             overlap_chars,
             kind,
+            tags,
             start_line: block_start,
             end_line: block_end,
             prose: true,
@@ -819,6 +909,7 @@ fn split_sentences_fitting_frags(
                 frags.push(RawFrag {
                     text: cur_trim.to_string(),
                     join_before: current_join.take(),
+                    hard: false,
                 });
                 current.clear();
                 pending_join = Some(cur_trailing);
@@ -848,6 +939,7 @@ fn split_sentences_fitting_frags(
                 frags.push(RawFrag {
                     text: cur_trim.to_string(),
                     join_before: current_join.take(),
+                    hard: false,
                 });
                 pending_join = Some(cur_trailing);
                 current = sentence_text.to_string();
@@ -860,6 +952,7 @@ fn split_sentences_fitting_frags(
         frags.push(RawFrag {
             text: cur_trim.to_string(),
             join_before: current_join.take(),
+            hard: false,
         });
     }
     frags
@@ -907,6 +1000,7 @@ fn split_words_or_chars_frags(
         return vec![RawFrag {
             text: text.to_string(),
             join_before: None,
+            hard: false,
         }];
     }
     let words = split_words_with_ws(text);
@@ -917,6 +1011,7 @@ fn split_words_or_chars_frags(
             .map(|(idx, frag)| RawFrag {
                 text: frag,
                 join_before: if idx == 0 { None } else { Some(String::new()) },
+                hard: true,
             })
             .collect();
     }
@@ -930,6 +1025,7 @@ fn split_words_or_chars_frags(
                 frags.push(RawFrag {
                     text: std::mem::take(&mut current),
                     join_before: current_join.take(),
+                    hard: false,
                 });
             }
             for (k, frag) in split_chars(word, max_tokens).into_iter().enumerate() {
@@ -945,6 +1041,7 @@ fn split_words_or_chars_frags(
                 frags.push(RawFrag {
                     text: frag,
                     join_before: join,
+                    hard: true,
                 });
             }
             pending_ws = ws_after.to_string();
@@ -965,6 +1062,7 @@ fn split_words_or_chars_frags(
                 frags.push(RawFrag {
                     text: std::mem::take(&mut current),
                     join_before: current_join.take(),
+                    hard: false,
                 });
                 current = word.to_string();
                 current_join = Some(pending_ws.clone());
@@ -976,6 +1074,7 @@ fn split_words_or_chars_frags(
         frags.push(RawFrag {
             text: current,
             join_before: current_join,
+            hard: false,
         });
     }
     frags

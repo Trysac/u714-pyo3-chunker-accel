@@ -4,7 +4,7 @@ use pyo3::PyRef;
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyBool;
+use pyo3::types::{PyBool, PyFrozenSet};
 
 use crate::blocks::{Block, BlockKind, parse_blocks as rust_parse_blocks};
 use crate::chunk::{
@@ -129,6 +129,10 @@ impl PyChunk {
             ChunkKind::Paragraph => "paragraph",
             ChunkKind::Split => "split",
         }
+    }
+    #[getter]
+    fn kinds<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyFrozenSet>> {
+        PyFrozenSet::new(py, self.inner.kinds.iter().map(|tag| tag.as_str()))
     }
 }
 
