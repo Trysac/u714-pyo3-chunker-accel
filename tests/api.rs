@@ -435,7 +435,7 @@ fn unclosed_code_fence_splits_by_chars() {
 }
 
 #[test]
-fn oversized_heading_splits_by_chars() {
+fn oversized_heading_stays_whole() {
     let opts = ChunkOptions {
         max_tokens: 1,
         overlap_tokens: 0,
@@ -443,10 +443,10 @@ fn oversized_heading_splits_by_chars() {
         ..ChunkOptions::default()
     };
     let chunks = chunk_markdown("# abcdefghij", opts).unwrap();
-    assert_eq!(chunks.len(), 3);
-    assert_eq!(chunks[0].kind, ChunkKind::Forced);
-    assert_eq!(chunks[1].kind, ChunkKind::Paragraph);
-    assert_eq!(chunks[2].kind, ChunkKind::Split);
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(chunks[0].text, "# abcdefghij");
+    assert!(!chunks[0].kinds.contains(&ChunkTag::Forced));
+    assert!(!chunks[0].kinds.contains(&ChunkTag::Split));
 }
 
 #[test]
@@ -655,4 +655,25 @@ fn whole_small_code_block_is_not_split() {
     assert_eq!(chunks.len(), 1);
     assert!(chunks[0].kinds.contains(&ChunkTag::Code));
     assert!(!chunks[0].kinds.contains(&ChunkTag::Split));
+}
+
+#[test]
+fn heading_only_section_stays_whole() {
+    let opts = ChunkOptions {
+        max_tokens: 3,
+        overlap_tokens: 0,
+        min_tokens: 1,
+        ..ChunkOptions::default()
+    };
+    let text = format!("# {}", "a".repeat(100));
+    let chunks = chunk_markdown(&text, opts).unwrap();
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(chunks[0].text, text);
+}
+
+#[test]
+fn trailing_heading_only_section_is_its_own_chunk() {
+    let chunks = chunk_markdown("text\n\n## End", ChunkOptions::default()).unwrap();
+    let texts: Vec<&str> = chunks.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts, vec!["text", "## End"]);
 }

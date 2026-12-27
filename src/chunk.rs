@@ -371,7 +371,30 @@ fn pieces_for_block(
     count: &dyn Fn(&str) -> usize,
 ) -> Vec<Piece> {
     match block.kind {
-        BlockKind::Heading | BlockKind::Hr => {
+        BlockKind::Heading => {
+            // Headings are never split: a heading-only section stays whole.
+            let text = extract_block_text(lines, block);
+            let trailing_heading = Some(HeadingTail {
+                text: text.clone(),
+                sep: String::new(),
+                start_line: block.start_line,
+                end_line: block.end_line,
+                prev_end_line: block.start_line,
+            });
+            vec![Piece {
+                text,
+                overlap_chars: 0,
+                kind: kind_for(0, 1),
+                tags: BTreeSet::from([tag_for_block(block.kind)]),
+                start_line: block.start_line,
+                end_line: block.end_line,
+                prose: false,
+                join_before: None,
+                is_heading: true,
+                trailing_heading,
+            }]
+        }
+        BlockKind::Hr => {
             let text = extract_block_text(lines, block);
             let parts = if count(&text) <= options.max_tokens {
                 vec![text]
@@ -379,7 +402,6 @@ fn pieces_for_block(
                 split_chars(&text, options.max_tokens)
             };
             let len = parts.len();
-            let is_heading = block.kind == BlockKind::Heading;
             let mut tags = BTreeSet::from([tag_for_block(block.kind)]);
             if len > 1 {
                 tags.insert(ChunkTag::Forced);
@@ -387,34 +409,21 @@ fn pieces_for_block(
             parts
                 .into_iter()
                 .enumerate()
-                .map(|(index, part)| {
-                    let trailing_heading = if is_heading {
-                        Some(HeadingTail {
-                            text: part.clone(),
-                            sep: String::new(),
-                            start_line: block.start_line,
-                            end_line: block.end_line,
-                            prev_end_line: block.start_line,
-                        })
-                    } else {
+                .map(|(index, part)| Piece {
+                    text: part,
+                    overlap_chars: 0,
+                    kind: kind_for(index, len),
+                    tags: tags.clone(),
+                    start_line: block.start_line,
+                    end_line: block.end_line,
+                    prose: false,
+                    join_before: if index == 0 {
                         None
-                    };
-                    Piece {
-                        text: part,
-                        overlap_chars: 0,
-                        kind: kind_for(index, len),
-                        tags: tags.clone(),
-                        start_line: block.start_line,
-                        end_line: block.end_line,
-                        prose: false,
-                        join_before: if index == 0 {
-                            None
-                        } else {
-                            Some(String::new())
-                        },
-                        is_heading,
-                        trailing_heading,
-                    }
+                    } else {
+                        Some(String::new())
+                    },
+                    is_heading: false,
+                    trailing_heading: None,
                 })
                 .collect()
         }

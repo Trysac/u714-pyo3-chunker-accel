@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Block.level` returns `None` for non-heading blocks.
 - `chunk_markdown` and `parse_blocks` raise `ChunkerError` with code `invalid_options` when the text is not a `str`; `parse_blocks` raises `input_too_large` above 10,000,000 characters.
 - `ChunkerError` subclasses `ValueError`.
+- Heading blocks are never split: a heading longer than `max_tokens` stays one chunk, and a heading-only section stays whole.
 
 ### Added
 
