@@ -26,6 +26,15 @@ impl ChunkerError {
         }
     }
 
+    /// Creates an error for a token counter that is not callable, fails, or returns a non-integer.
+    #[must_use]
+    pub fn invalid_counter(message: impl Into<String>) -> Self {
+        Self {
+            code: "invalid_counter",
+            message: message.into(),
+        }
+    }
+
     /// Returns the machine-readable error code.
     #[must_use]
     pub fn code(&self) -> &'static str {

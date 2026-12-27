@@ -92,6 +92,43 @@ fn assert_blocks_and_errors(locals: &Bound<'_, PyDict>) {
     assert_eq!(err_name, "ChunkerError");
 }
 
+fn run_counter_code(py: Python<'_>) -> Bound<'_, PyDict> {
+    let module = py.import("pyo3_chunker_accel").unwrap();
+    let globals = PyDict::new(py);
+    for name in ["chunk_markdown", "ChunkOptions"] {
+        globals
+            .set_item(name, module.getattr(name).unwrap())
+            .unwrap();
+    }
+    let code = concat!(
+        "calls = []\n",
+        "def counter(text):\n",
+        "    calls.append(text)\n",
+        "    return 7\n",
+        "chunks = chunk_markdown('hello world', ChunkOptions(), counter=counter)\n",
+        "custom = (chunks[0].tokens, len(calls) > 0)\n",
+        "try:\n",
+        "    chunk_markdown('hello world', ChunkOptions(), counter=42)\n",
+        "except Exception as e:\n",
+        "    bad_counter_code = e.code\n",
+        "    bad_counter_name = type(e).__name__\n",
+    );
+    let builtins = py.import("builtins").unwrap();
+    builtins
+        .call_method1("exec", (code, globals.clone()))
+        .unwrap();
+    globals
+}
+
+fn assert_counter(locals: &Bound<'_, PyDict>) {
+    let custom: (usize, bool) = local!(locals, "custom");
+    assert_eq!(custom, (7, true), "counter= must drive token counts");
+    let code: String = local!(locals, "bad_counter_code");
+    assert_eq!(code, "invalid_counter");
+    let name: String = local!(locals, "bad_counter_name");
+    assert_eq!(name, "ChunkerError");
+}
+
 #[test]
 fn python_module_works() {
     pyo3::append_to_inittab!(pyo3_chunker_accel);
@@ -101,5 +138,7 @@ fn python_module_works() {
         let locals = run_module_code(py);
         assert_chunk_and_options(&locals);
         assert_blocks_and_errors(&locals);
+        let counter_locals = run_counter_code(py);
+        assert_counter(&counter_locals);
     });
 }

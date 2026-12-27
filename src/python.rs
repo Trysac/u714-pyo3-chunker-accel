@@ -6,8 +6,13 @@ use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 
 use crate::blocks::{Block, BlockKind, parse_blocks as rust_parse_blocks};
-use crate::chunk::{Chunk, ChunkKind, ChunkOptions, chunk_markdown as rust_chunk_markdown};
+use crate::chunk::{
+    Chunk, ChunkKind, ChunkOptions, chunk_markdown as rust_chunk_markdown,
+    chunk_markdown_with_counter as rust_chunk_markdown_with_counter,
+};
+use crate::error::ChunkerError as RustChunkerError;
 use crate::token::default_token_counter as rust_default_token_counter;
+use std::cell::RefCell;
 
 create_exception!(
     pyo3_chunker_accel,
@@ -149,26 +154,64 @@ impl PyBlock {
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, options=None))]
+#[pyo3(signature = (text, options=None, counter=None))]
 fn chunk_markdown(
     py: Python<'_>,
     text: &str,
     options: Option<PyRef<'_, PyChunkOptions>>,
+    counter: Option<Bound<'_, PyAny>>,
 ) -> PyResult<Vec<PyChunk>> {
     let opts = options.map(|o| o.inner).unwrap_or_default();
-    match rust_chunk_markdown(text, opts) {
-        Ok(chunks) => Ok(chunks.into_iter().map(|c| PyChunk { inner: c }).collect()),
-        Err(e) => {
-            let code = e.code();
-            let message = e.message().to_string();
-            let err = PyErr::new::<ChunkerError, _>(message);
-            {
-                let value = err.value(py);
-                let _ = value.setattr("code", code);
-            }
-            Err(err)
-        }
+    let Some(counter) = counter else {
+        return into_py_chunks(py, rust_chunk_markdown(text, opts));
+    };
+    if !counter.is_callable() {
+        return Err(to_py_err(
+            py,
+            &RustChunkerError::invalid_counter("counter must be callable"),
+        ));
     }
+    let failure: RefCell<Option<RustChunkerError>> = RefCell::new(None);
+    let count = |text: &str| -> usize {
+        let outcome = counter
+            .call1((text,))
+            .and_then(|value| value.extract::<usize>());
+        match outcome {
+            Ok(tokens) => tokens,
+            Err(err) => {
+                failure.borrow_mut().get_or_insert_with(|| {
+                    RustChunkerError::invalid_counter(format!(
+                        "counter failed or did not return a non-negative int: {err}"
+                    ))
+                });
+                0
+            }
+        }
+    };
+    let result = rust_chunk_markdown_with_counter(text, opts, &count);
+    if let Some(err) = failure.into_inner() {
+        return Err(to_py_err(py, &err));
+    }
+    into_py_chunks(py, result)
+}
+
+fn into_py_chunks(
+    py: Python<'_>,
+    result: Result<Vec<Chunk>, RustChunkerError>,
+) -> PyResult<Vec<PyChunk>> {
+    match result {
+        Ok(chunks) => Ok(chunks.into_iter().map(|c| PyChunk { inner: c }).collect()),
+        Err(e) => Err(to_py_err(py, &e)),
+    }
+}
+
+fn to_py_err(py: Python<'_>, e: &RustChunkerError) -> PyErr {
+    let err = PyErr::new::<ChunkerError, _>(e.message().to_string());
+    {
+        let value = err.value(py);
+        let _ = value.setattr("code", e.code());
+    }
+    err
 }
 
 #[pyfunction]

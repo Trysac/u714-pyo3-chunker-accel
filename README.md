@@ -35,9 +35,17 @@ chunks = pyo3_chunker_accel.chunk_markdown("Aa bb. Cc dd. Ee ff.", options)
 for c in chunks:
     print(c.text, c.overlap_chars)
 
+# Custom token counter: a callable taking str and returning a non-negative int
+chunks = pyo3_chunker_accel.chunk_markdown(
+    "Aa bb. Cc dd.", options, counter=lambda text: len(text.split())
+)
+
 # Token counter
 print(pyo3_chunker_accel.default_token_counter("hello world"))  # 3
 ```
+
+A non-callable `counter`, or one that raises or returns a non-integer, raises `ChunkerError`
+with `code == "invalid_counter"`.
 
 ## How to verify
 

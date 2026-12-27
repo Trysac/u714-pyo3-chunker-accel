@@ -135,6 +135,19 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 /// Returns [`ChunkerError::invalid_options`] if `overlap_tokens >= max_tokens` or `min_tokens > max_tokens`.
 /// Returns [`ChunkerError::input_too_large`] if the input exceeds `max_chars` Unicode characters.
 pub fn chunk_markdown(text: &str, options: ChunkOptions) -> Result<Vec<Chunk>, ChunkerError> {
+    chunk_markdown_with_counter(text, options, &default_token_counter)
+}
+
+/// Chunks Markdown text, counting tokens with `count` instead of the default counter.
+///
+/// # Errors
+///
+/// Same as [`chunk_markdown`].
+pub fn chunk_markdown_with_counter(
+    text: &str,
+    options: ChunkOptions,
+    count: &dyn Fn(&str) -> usize,
+) -> Result<Vec<Chunk>, ChunkerError> {
     if options.overlap_tokens >= options.max_tokens {
         return Err(ChunkerError::invalid_options(
             "overlap_tokens must be less than max_tokens",
@@ -196,6 +209,7 @@ pub fn chunk_markdown(text: &str, options: ChunkOptions) -> Result<Vec<Chunk>, C
             &section.blocks,
             &section.heading_path,
             options,
+            count,
         ));
     }
     for (index, chunk) in result_chunks.iter_mut().enumerate() {
@@ -227,18 +241,19 @@ fn chunk_section(
     blocks: &[Block],
     heading_path: &[String],
     options: ChunkOptions,
+    count: &dyn Fn(&str) -> usize,
 ) -> Vec<Chunk> {
     let mut pieces: Vec<Piece> = Vec::new();
     for block in blocks {
         let prev_text = pieces.last().filter(|p| p.prose).map(|p| p.text.clone());
-        let new_pieces = pieces_for_block(lines, block, options, prev_text.as_deref());
+        let new_pieces = pieces_for_block(lines, block, options, prev_text.as_deref(), count);
         pieces.extend(new_pieces);
     }
-    let pieces = merge_pieces(pieces, options);
+    let pieces = merge_pieces(pieces, options, count);
     pieces
         .into_iter()
         .map(|piece| {
-            let tokens = default_token_counter(&piece.text);
+            let tokens = count(&piece.text);
             let sha256 = sha256_hex(&piece.text);
             Chunk {
                 text: piece.text,
@@ -260,11 +275,12 @@ fn pieces_for_block(
     block: &Block,
     options: ChunkOptions,
     prev_text: Option<&str>,
+    count: &dyn Fn(&str) -> usize,
 ) -> Vec<Piece> {
     match block.kind {
         BlockKind::Heading | BlockKind::Hr => {
             let text = extract_block_text(lines, block);
-            let parts = if default_token_counter(&text) <= options.max_tokens {
+            let parts = if count(&text) <= options.max_tokens {
                 vec![text]
             } else {
                 split_chars(&text, options.max_tokens)
@@ -304,8 +320,8 @@ fn pieces_for_block(
                 })
                 .collect()
         }
-        BlockKind::Code => code_or_table_pieces(lines, block, options, true),
-        BlockKind::Table => code_or_table_pieces(lines, block, options, false),
+        BlockKind::Code => code_or_table_pieces(lines, block, options, true, count),
+        BlockKind::Table => code_or_table_pieces(lines, block, options, false, count),
         BlockKind::Paragraph | BlockKind::List | BlockKind::Blockquote => {
             let block_text = extract_block_text(lines, block);
             chunk_paragraph_or_list(
@@ -315,6 +331,7 @@ fn pieces_for_block(
                 prev_text,
                 block.start_line,
                 block.end_line,
+                count,
             )
         }
     }
@@ -325,12 +342,13 @@ fn code_or_table_pieces(
     block: &Block,
     options: ChunkOptions,
     is_code: bool,
+    count: &dyn Fn(&str) -> usize,
 ) -> Vec<Piece> {
     let block_text = extract_block_text(lines, block);
     let parts = if is_code {
-        split_code_block(&block_text, options.max_tokens)
+        split_code_block(&block_text, options.max_tokens, count)
     } else {
-        split_table_block(&block_text, options.max_tokens)
+        split_table_block(&block_text, options.max_tokens, count)
     };
     let kind = if parts.len() > 1 {
         ChunkKind::Split
@@ -353,7 +371,11 @@ fn code_or_table_pieces(
         .collect()
 }
 
-fn merge_pieces(pieces: Vec<Piece>, options: ChunkOptions) -> Vec<Piece> {
+fn merge_pieces(
+    pieces: Vec<Piece>,
+    options: ChunkOptions,
+    count: &dyn Fn(&str) -> usize,
+) -> Vec<Piece> {
     let mut merged: Vec<Piece> = Vec::new();
     for new_piece in pieces {
         if let Some(last) = merged.last_mut() {
@@ -364,7 +386,7 @@ fn merge_pieces(pieces: Vec<Piece>, options: ChunkOptions) -> Vec<Piece> {
             let piece_body = strip_overlap(&new_piece.text, new_piece.overlap_chars);
             let last_text = &last.text;
             let candidate = format!("{last_text}{sep}{piece_body}");
-            if default_token_counter(&candidate) <= options.max_tokens {
+            if count(&candidate) <= options.max_tokens {
                 let prev_end_line = last.end_line;
                 if new_piece.is_heading {
                     last.trailing_heading = Some(HeadingTail {
@@ -385,12 +407,16 @@ fn merge_pieces(pieces: Vec<Piece>, options: ChunkOptions) -> Vec<Piece> {
         }
         merged.push(new_piece);
     }
-    merge_small_last_chunk(&mut merged, options);
-    relocate_trailing_headings(&mut merged, options);
+    merge_small_last_chunk(&mut merged, options, count);
+    relocate_trailing_headings(&mut merged, options, count);
     merged
 }
 
-fn relocate_trailing_headings(pieces: &mut Vec<Piece>, options: ChunkOptions) {
+fn relocate_trailing_headings(
+    pieces: &mut Vec<Piece>,
+    options: ChunkOptions,
+    count: &dyn Fn(&str) -> usize,
+) {
     let mut i = 0;
     while i + 1 < pieces.len() {
         let tail = pieces[i].trailing_heading.clone();
@@ -408,7 +434,7 @@ fn relocate_trailing_headings(pieces: &mut Vec<Piece>, options: ChunkOptions) {
             "\n"
         };
         let candidate = format!("{}{sep}{}", tail.text, next_text);
-        if default_token_counter(&candidate) > options.max_tokens {
+        if count(&candidate) > options.max_tokens {
             i += 1;
             continue;
         }
@@ -434,12 +460,16 @@ fn relocate_trailing_headings(pieces: &mut Vec<Piece>, options: ChunkOptions) {
     }
 }
 
-fn merge_small_last_chunk(pieces: &mut Vec<Piece>, options: ChunkOptions) {
+fn merge_small_last_chunk(
+    pieces: &mut Vec<Piece>,
+    options: ChunkOptions,
+    count: &dyn Fn(&str) -> usize,
+) {
     if pieces.len() < 2 || options.min_tokens == 0 {
         return;
     }
     let last_idx = pieces.len() - 1;
-    let last_tokens = default_token_counter(&pieces[last_idx].text);
+    let last_tokens = count(&pieces[last_idx].text);
     if last_tokens >= options.min_tokens {
         return;
     }
@@ -451,7 +481,7 @@ fn merge_small_last_chunk(pieces: &mut Vec<Piece>, options: ChunkOptions) {
         .unwrap_or_else(|| "\n".to_string());
     let prev_text = &pieces[prev_idx].text;
     let candidate = format!("{prev_text}{sep}{clean}");
-    if default_token_counter(&candidate) <= options.max_tokens {
+    if count(&candidate) <= options.max_tokens {
         let last = pieces.pop().unwrap();
         let prev = pieces.last_mut().unwrap();
         let prev_end_line = prev.end_line;
@@ -527,8 +557,8 @@ fn split_chars_at(text: &str, char_limit: usize) -> Vec<String> {
     pieces
 }
 
-fn split_code_block(text: &str, max_tokens: usize) -> Vec<String> {
-    if default_token_counter(text) <= max_tokens {
+fn split_code_block(text: &str, max_tokens: usize, count: &dyn Fn(&str) -> usize) -> Vec<String> {
+    if count(text) <= max_tokens {
         return vec![text.to_string()];
     }
     let block_lines: Vec<&str> = text.split('\n').collect();
@@ -573,7 +603,7 @@ fn split_code_block(text: &str, max_tokens: usize) -> Vec<String> {
         let mut candidate = current_lines.clone();
         candidate.push((*content_line).to_string());
         let candidate_refs: Vec<&str> = candidate.iter().map(String::as_str).collect();
-        if default_token_counter(&wrap(&candidate_refs)) <= max_tokens {
+        if count(&wrap(&candidate_refs)) <= max_tokens {
             current_lines = candidate;
             continue;
         }
@@ -583,7 +613,7 @@ fn split_code_block(text: &str, max_tokens: usize) -> Vec<String> {
             current_lines.clear();
         }
         let single_refs = [*content_line];
-        if default_token_counter(&wrap(&single_refs)) <= max_tokens {
+        if count(&wrap(&single_refs)) <= max_tokens {
             current_lines.push((*content_line).to_string());
         } else {
             for fragment in split_chars_at(content_line, avail) {
@@ -599,13 +629,17 @@ fn split_code_block(text: &str, max_tokens: usize) -> Vec<String> {
     if parts.is_empty() {
         parts.push(text.to_string());
     }
-    finalize_parts(parts, max_tokens)
+    finalize_parts(parts, max_tokens, count)
 }
 
-fn finalize_parts(parts: Vec<String>, max_tokens: usize) -> Vec<String> {
+fn finalize_parts(
+    parts: Vec<String>,
+    max_tokens: usize,
+    count: &dyn Fn(&str) -> usize,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in parts {
-        if default_token_counter(&part) <= max_tokens {
+        if count(&part) <= max_tokens {
             out.push(part);
         } else {
             out.extend(split_chars(&part, max_tokens));
@@ -617,8 +651,8 @@ fn finalize_parts(parts: Vec<String>, max_tokens: usize) -> Vec<String> {
     out
 }
 
-fn split_table_block(text: &str, max_tokens: usize) -> Vec<String> {
-    if default_token_counter(text) <= max_tokens {
+fn split_table_block(text: &str, max_tokens: usize, count: &dyn Fn(&str) -> usize) -> Vec<String> {
+    if count(text) <= max_tokens {
         return vec![text.to_string()];
     }
     let block_lines: Vec<&str> = text.split('\n').collect();
@@ -639,7 +673,7 @@ fn split_table_block(text: &str, max_tokens: usize) -> Vec<String> {
         let mut candidate = current_rows.clone();
         candidate.push((*row).to_string());
         let candidate_text = format!("{head}\n{}", candidate.join("\n"));
-        if default_token_counter(&candidate_text) <= max_tokens {
+        if count(&candidate_text) <= max_tokens {
             current_rows = candidate;
             continue;
         }
@@ -648,7 +682,7 @@ fn split_table_block(text: &str, max_tokens: usize) -> Vec<String> {
             current_rows.clear();
         }
         let single = format!("{head}\n{row}");
-        if default_token_counter(&single) <= max_tokens {
+        if count(&single) <= max_tokens {
             current_rows.push((*row).to_string());
         } else {
             for fragment in split_chars_at(row, avail) {
@@ -662,7 +696,7 @@ fn split_table_block(text: &str, max_tokens: usize) -> Vec<String> {
     if parts.is_empty() {
         parts.push(text.to_string());
     }
-    finalize_parts(parts, max_tokens)
+    finalize_parts(parts, max_tokens, count)
 }
 
 fn kind_for(index: usize, len: usize) -> ChunkKind {
@@ -688,14 +722,15 @@ fn chunk_paragraph_or_list(
     prev_text: Option<&str>,
     block_start: usize,
     block_end: usize,
+    count: &dyn Fn(&str) -> usize,
 ) -> Vec<Piece> {
-    let raw = if default_token_counter(text) <= max_tokens {
+    let raw = if count(text) <= max_tokens {
         vec![RawFrag {
             text: text.to_string(),
             join_before: None,
         }]
     } else {
-        split_sentences_fitting_frags(text, max_tokens)
+        split_sentences_fitting_frags(text, max_tokens, count)
     };
     let len = raw.len();
     let mut pieces: Vec<Piece> = Vec::new();
@@ -711,10 +746,10 @@ fn chunk_paragraph_or_list(
         if let Some(prev_value) = prev
             && overlap_tokens > 0
         {
-            let overlap = extract_overlap(&prev_value, overlap_tokens);
+            let overlap = extract_overlap(&prev_value, overlap_tokens, count);
             if !overlap.is_empty() {
                 let candidate = format!("{overlap}\n{final_text}");
-                if default_token_counter(&candidate) <= max_tokens {
+                if count(&candidate) <= max_tokens {
                     overlap_chars = overlap.chars().count();
                     final_text = candidate;
                 }
@@ -735,7 +770,11 @@ fn chunk_paragraph_or_list(
     pieces
 }
 
-fn split_sentences_fitting_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> {
+fn split_sentences_fitting_frags(
+    text: &str,
+    max_tokens: usize,
+    count: &dyn Fn(&str) -> usize,
+) -> Vec<RawFrag> {
     let sentences = split_sentences(text);
     let mut frags: Vec<RawFrag> = Vec::new();
     let mut current = String::new();
@@ -744,7 +783,7 @@ fn split_sentences_fitting_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> 
     for sentence_text in sentences {
         let trimmed = sentence_text.trim_end();
         let trailing = &sentence_text[trimmed.len()..];
-        if default_token_counter(trimmed) > max_tokens {
+        if count(trimmed) > max_tokens {
             if !current.trim().is_empty() {
                 let cur_trim = current.trim_end();
                 let cur_trailing = current[cur_trim.len()..].to_string();
@@ -755,7 +794,7 @@ fn split_sentences_fitting_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> 
                 current.clear();
                 pending_join = Some(cur_trailing);
             }
-            let subfrags = split_words_or_chars_frags(trimmed, max_tokens);
+            let subfrags = split_words_or_chars_frags(trimmed, max_tokens, count);
             for (idx, mut sub) in subfrags.into_iter().enumerate() {
                 if idx == 0 {
                     sub.join_before = pending_join.take();
@@ -772,7 +811,7 @@ fn split_sentences_fitting_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> 
             current_join = pending_join.take();
         } else {
             let candidate = format!("{current}{sentence_text}");
-            if default_token_counter(candidate.trim_end()) <= max_tokens {
+            if count(candidate.trim_end()) <= max_tokens {
                 current = candidate;
             } else {
                 let cur_trim = current.trim_end();
@@ -830,8 +869,12 @@ fn split_words_with_ws(text: &str) -> Vec<(&str, &str)> {
     result
 }
 
-fn split_words_or_chars_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> {
-    if default_token_counter(text) <= max_tokens {
+fn split_words_or_chars_frags(
+    text: &str,
+    max_tokens: usize,
+    count: &dyn Fn(&str) -> usize,
+) -> Vec<RawFrag> {
+    if count(text) <= max_tokens {
         return vec![RawFrag {
             text: text.to_string(),
             join_before: None,
@@ -853,7 +896,7 @@ fn split_words_or_chars_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> {
     let mut current_join: Option<String> = None;
     let mut pending_ws = String::new();
     for (word, ws_after) in words {
-        if default_token_counter(word) > max_tokens {
+        if count(word) > max_tokens {
             if !current.is_empty() {
                 frags.push(RawFrag {
                     text: std::mem::take(&mut current),
@@ -887,7 +930,7 @@ fn split_words_or_chars_frags(text: &str, max_tokens: usize) -> Vec<RawFrag> {
             };
         } else {
             let candidate = format!("{current}{pending_ws}{word}");
-            if default_token_counter(&candidate) <= max_tokens {
+            if count(&candidate) <= max_tokens {
                 current = candidate;
             } else {
                 frags.push(RawFrag {
@@ -913,7 +956,7 @@ fn split_chars(text: &str, max_tokens: usize) -> Vec<String> {
     split_chars_at(text, max_tokens * 4)
 }
 
-fn extract_overlap(text: &str, overlap_tokens: usize) -> String {
+fn extract_overlap(text: &str, overlap_tokens: usize, count: &dyn Fn(&str) -> usize) -> String {
     if overlap_tokens == 0 {
         return String::new();
     }
@@ -925,7 +968,7 @@ fn extract_overlap(text: &str, overlap_tokens: usize) -> String {
         if trimmed.is_empty() {
             continue;
         }
-        let sentence_tokens = default_token_counter(trimmed);
+        let sentence_tokens = count(trimmed);
         if total + sentence_tokens > overlap_tokens {
             break;
         }
