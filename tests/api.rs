@@ -28,7 +28,7 @@ fn simple_chunk_heading() {
         "6bdd69e15cda546041da804e546feedd11a4167cf0ae398072129be541ae440d"
     );
     assert_eq!(chunk.overlap_chars, 0);
-    assert_eq!(chunk.kind, ChunkKind::Forced);
+    assert_eq!(chunk.kind, ChunkKind::Paragraph);
 }
 
 #[test]
@@ -60,9 +60,9 @@ fn forced_split_by_chars() {
     assert_eq!(chunks[0].text, "abcd");
     assert_eq!(chunks[0].kind, ChunkKind::Forced);
     assert_eq!(chunks[1].text, "efgh");
-    assert_eq!(chunks[1].kind, ChunkKind::Paragraph);
+    assert_eq!(chunks[1].kind, ChunkKind::Forced);
     assert_eq!(chunks[2].text, "ij");
-    assert_eq!(chunks[2].kind, ChunkKind::Split);
+    assert_eq!(chunks[2].kind, ChunkKind::Forced);
 }
 
 #[test]
@@ -298,12 +298,14 @@ fn parse_blocks_list_markers_need_space() {
 #[test]
 fn parse_blocks_multiline_blockquote() {
     let blocks = parse_blocks("> a\n> b\n\n> c\n\nout");
-    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks.len(), 3);
     assert_eq!(blocks[0].kind, BlockKind::Blockquote);
     assert_eq!(blocks[0].start_line, 1);
-    assert_eq!(blocks[0].end_line, 4);
-    assert_eq!(blocks[1].kind, BlockKind::Paragraph);
-    assert_eq!(blocks[1].start_line, 6);
+    assert_eq!(blocks[0].end_line, 2);
+    assert_eq!(blocks[1].kind, BlockKind::Blockquote);
+    assert_eq!(blocks[1].start_line, 4);
+    assert_eq!(blocks[2].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[2].start_line, 6);
 }
 
 #[test]
@@ -355,21 +357,21 @@ fn heading_above_respect_level_stays_in_section() {
     };
     let chunks = chunk_markdown("# H1\n\n### H3\n\ntext", opts).unwrap();
     assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].heading_path, vec!["H1".to_string()]);
+    assert_eq!(chunks[0].heading_path, vec!["H1", "H3"]);
     assert!(chunks[0].text.contains("### H3"));
 }
 
 #[test]
 fn small_last_chunk_joins_previous_chunk() {
     let opts = ChunkOptions {
-        max_tokens: 3,
+        max_tokens: 4,
         overlap_tokens: 0,
         min_tokens: 2,
         ..ChunkOptions::default()
     };
     let chunks = chunk_markdown("aaaa bbbb\n\ncc", opts).unwrap();
     assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].text, "aaaa bbbb\ncc");
+    assert_eq!(chunks[0].text, "aaaa bbbb\n\ncc");
     assert_eq!(chunks[0].end_line, 3);
 }
 
@@ -397,15 +399,17 @@ fn oversized_code_line_splits_by_chars() {
         ..ChunkOptions::default()
     };
     let chunks = chunk_markdown("```\nabcdefghij\n```", opts).unwrap();
-    assert_eq!(chunks.len(), 3);
+    // The repeated fence alone takes the whole budget, so each part is one character.
+    assert_eq!(chunks.len(), 10);
+    assert_eq!(chunks[0].text, "```\na\n```");
     for chunk in &chunks {
-        assert!(chunk.tokens <= 2);
-        assert_eq!(chunk.kind, ChunkKind::Split);
+        assert_eq!(chunk.tokens, 3);
+        assert_eq!(chunk.kind, ChunkKind::Forced);
     }
 }
 
 #[test]
-fn table_without_rows_splits_by_chars() {
+fn table_without_rows_stays_whole() {
     let opts = ChunkOptions {
         max_tokens: 1,
         overlap_tokens: 0,
@@ -413,14 +417,12 @@ fn table_without_rows_splits_by_chars() {
         ..ChunkOptions::default()
     };
     let chunks = chunk_markdown("| A |\n|---|", opts).unwrap();
-    assert_eq!(chunks.len(), 3);
-    for chunk in &chunks {
-        assert!(chunk.tokens <= 1);
-    }
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(chunks[0].text, "| A |\n|---|");
 }
 
 #[test]
-fn unclosed_code_fence_splits_by_chars() {
+fn bare_unclosed_fence_stays_whole() {
     let opts = ChunkOptions {
         max_tokens: 1,
         overlap_tokens: 0,
@@ -428,10 +430,8 @@ fn unclosed_code_fence_splits_by_chars() {
         ..ChunkOptions::default()
     };
     let chunks = chunk_markdown("```````", opts).unwrap();
-    assert_eq!(chunks.len(), 2);
-    for chunk in &chunks {
-        assert!(chunk.tokens <= 1);
-    }
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(chunks[0].text, "```````");
 }
 
 #[test]
@@ -557,9 +557,11 @@ fn unclosed_multiline_code_fence_does_not_duplicate_last_line() {
         ..ChunkOptions::default()
     };
     let chunks = chunk_markdown("```\nline1\nline2\nline3", opts).unwrap();
-    assert_eq!(chunks.len(), 2);
-    assert_eq!(chunks[0].text, "```\nline1\nline2");
-    assert_eq!(chunks[1].text, "```\nline3");
+    let texts: Vec<&str> = chunks.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec!["```\nline1\n```", "```\nline2\n```", "```\nline3\n```"]
+    );
     for chunk in &chunks {
         assert!(chunk.tokens <= opts.max_tokens);
     }
@@ -589,16 +591,16 @@ fn validate_rejects_zero_max_chars() {
 }
 
 #[test]
-fn validate_rejects_heading_level_outside_one_to_six() {
-    for level in [0, 7] {
-        let opts = ChunkOptions {
-            respect_headings_level: level,
-            ..ChunkOptions::default()
-        };
-        let err = opts.validate().unwrap_err();
-        assert_eq!(err.code(), "invalid_options");
-        assert!(err.to_string().contains("respect_headings_level"));
-    }
+fn validate_accepts_heading_levels_zero_to_six() {
+    let level = |respect_headings_level| ChunkOptions {
+        respect_headings_level,
+        ..ChunkOptions::default()
+    };
+    assert!(level(0).validate().is_ok());
+    assert!(level(6).validate().is_ok());
+    let err = level(7).validate().unwrap_err();
+    assert_eq!(err.code(), "invalid_options");
+    assert!(err.to_string().contains("respect_headings_level"));
 }
 
 #[test]
@@ -711,4 +713,51 @@ fn parse_blocks_interrupts_paragraphs_like_smart_chunker() {
         .map(|b| (block_kind_str(b.kind), b.end_line))
         .collect();
     assert_eq!(code, vec![("code", 3), ("paragraph", 4)]);
+}
+
+fn texts(input: &str) -> Vec<String> {
+    chunk_markdown(input, ChunkOptions::default())
+        .unwrap()
+        .into_iter()
+        .map(|chunk| chunk.text)
+        .collect()
+}
+
+#[test]
+fn consecutive_headings_stay_with_their_body() {
+    for input in ["# A\n## B\ntext", "Title\n===\n## Sub\ntext"] {
+        assert_eq!(texts(input), vec![input]);
+    }
+}
+
+#[test]
+fn blank_lines_between_blocks_are_kept() {
+    let input = "aaa\n\n\nbbb\n\n- c";
+    assert_eq!(texts(input), vec![input]);
+}
+
+#[test]
+fn overlap_prefix_is_part_of_the_text_across_paragraphs() {
+    let opts = ChunkOptions {
+        max_tokens: 4,
+        overlap_tokens: 2,
+        min_tokens: 0,
+        ..ChunkOptions::default()
+    };
+    let chunks = chunk_markdown("Aa bb. Cc dd.\n\nEe ff.", opts).unwrap();
+    assert_eq!(chunks[1].text, "Cc dd.\nEe ff.");
+    assert_eq!(chunks[1].overlap_chars, 6);
+}
+
+#[test]
+fn lazy_quote_lines_and_list_continuations_stay_in_their_block() {
+    for (input, kind) in [
+        ("> a\nlazy", BlockKind::Blockquote),
+        ("- a\n\n  more", BlockKind::List),
+    ] {
+        let blocks = parse_blocks(input);
+        assert_eq!(blocks.len(), 1, "{input:?}");
+        assert_eq!(blocks[0].kind, kind);
+        assert_eq!(blocks[0].text, input);
+    }
 }

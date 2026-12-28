@@ -5,6 +5,7 @@
 mod blocks;
 mod chunk;
 mod error;
+mod pack;
 pub mod python;
 mod token;
 

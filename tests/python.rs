@@ -62,7 +62,7 @@ fn assert_chunk_and_options(locals: &Bound<'_, PyDict>) {
         "6bdd69e15cda546041da804e546feedd11a4167cf0ae398072129be541ae440d"
     );
     assert_eq!(chunk_info.6, 0);
-    assert_eq!(chunk_info.7, "forced");
+    assert_eq!(chunk_info.7, "paragraph");
     let heading_ok: bool = local!(locals, "heading_ok");
     assert!(heading_ok, "heading_path must be a tuple ('A',)");
 
@@ -202,6 +202,59 @@ fn assert_option_validation(locals: &Bound<'_, PyDict>) {
     assert_eq!(big, "input_too_large");
 }
 
+fn run_parity_code(py: Python<'_>) -> Bound<'_, PyDict> {
+    let module = py.import("pyo3_chunker_accel").unwrap();
+    let globals = PyDict::new(py);
+    for name in ["chunk_markdown", "ChunkOptions", "parse_blocks"] {
+        globals
+            .set_item(name, module.getattr(name).unwrap())
+            .unwrap();
+    }
+    let code = concat!(
+        "def code_of(call):\n",
+        "    try:\n",
+        "        call()\n",
+        "    except Exception as e:\n",
+        "        return getattr(e, 'code', type(e).__name__)\n",
+        "one, two = chunk_markdown('text'), chunk_markdown('text')\n",
+        "equal = [\n",
+        "    one == two and hash(one[0]) == hash(two[0]),\n",
+        "    parse_blocks('text') == parse_blocks('text'),\n",
+        "    ChunkOptions() == ChunkOptions() and hash(ChunkOptions()) == hash(ChunkOptions()),\n",
+        "    ChunkOptions() != ChunkOptions(max_tokens=100),\n",
+        "]\n",
+        "reprs = (repr(one[0]).startswith(\"Chunk(text='text', index=0, heading_path=(),\"), repr(parse_blocks('text')[0]))\n",
+        "codes = [code_of(lambda v=v: chunk_markdown('a', counter=lambda _: v)) for v in (True, -1, 1.5)]\n",
+        "codes.append(code_of(lambda: ChunkOptions(max_tokens=None)))\n",
+    );
+    let builtins = py.import("builtins").unwrap();
+    builtins
+        .call_method1("exec", (code, globals.clone()))
+        .unwrap();
+    globals
+}
+
+fn assert_parity(locals: &Bound<'_, PyDict>) {
+    let equal: Vec<bool> = local!(locals, "equal");
+    assert_eq!(equal, vec![true; 4], "values compare and hash by content");
+    let reprs: (bool, String) = local!(locals, "reprs");
+    assert!(reprs.0, "Chunk repr follows the dataclass field order");
+    assert_eq!(
+        reprs.1,
+        "Block(kind='paragraph', text='text', level=None, start_line=1, end_line=1)"
+    );
+    let codes: Vec<String> = local!(locals, "codes");
+    assert_eq!(
+        codes,
+        vec![
+            "invalid_counter",
+            "invalid_counter",
+            "invalid_counter",
+            "invalid_options"
+        ]
+    );
+}
+
 #[test]
 fn python_module_works() {
     pyo3::append_to_inittab!(pyo3_chunker_accel);
@@ -215,6 +268,8 @@ fn python_module_works() {
         assert_counter(&counter_locals);
         let validation_locals = run_option_validation(py);
         assert_option_validation(&validation_locals);
+        let parity_locals = run_parity_code(py);
+        assert_parity(&parity_locals);
     });
 }
 
