@@ -2,7 +2,9 @@
 
 use proptest::prelude::*;
 
-use pyo3_chunker_accel::{ChunkOptions, chunk_markdown, default_token_counter, split_sentences};
+use pyo3_chunker_accel::{
+    ChunkOptions, ChunkTag, chunk_markdown, default_token_counter, split_sentences,
+};
 
 proptest! {
     #[test]
@@ -16,7 +18,11 @@ proptest! {
         };
         if let Ok(chunks) = chunk_markdown(&input, opts) {
             for c in chunks {
-                prop_assert!(default_token_counter(&c.text) <= opts.max_tokens);
+                // Headings, thematic breaks and a bare fence are never split (ADR 0005).
+                let whole = [ChunkTag::Heading, ChunkTag::Hr, ChunkTag::Code]
+                    .iter()
+                    .any(|tag| c.kinds.contains(tag));
+                prop_assert!(whole || default_token_counter(&c.text) <= opts.max_tokens);
             }
         }
     }
