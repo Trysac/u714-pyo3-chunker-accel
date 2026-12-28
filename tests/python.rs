@@ -1,8 +1,21 @@
 //! Test Python bindings in an embedded interpreter.
 
+use std::sync::Once;
+
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_chunker_accel::python::pyo3_chunker_accel;
+
+static PYTHON: Once = Once::new();
+
+/// Registers the module and starts Python once: the tests run in parallel, and
+/// registering after the interpreter starts aborts the process.
+fn start_python() {
+    PYTHON.call_once(|| {
+        pyo3::append_to_inittab!(pyo3_chunker_accel);
+        Python::initialize();
+    });
+}
 
 macro_rules! local {
     ($locals:expr, $name:literal) => {
@@ -257,8 +270,7 @@ fn assert_parity(locals: &Bound<'_, PyDict>) {
 
 #[test]
 fn python_module_works() {
-    pyo3::append_to_inittab!(pyo3_chunker_accel);
-    Python::initialize();
+    start_python();
 
     Python::attach(|py| {
         let locals = run_module_code(py);
@@ -292,8 +304,7 @@ fn run_metadata_code(py: Python<'_>) -> Bound<'_, PyDict> {
 
 #[test]
 fn python_module_metadata() {
-    pyo3::append_to_inittab!(pyo3_chunker_accel);
-    Python::initialize();
+    start_python();
 
     Python::attach(|py| {
         let locals = run_metadata_code(py);
