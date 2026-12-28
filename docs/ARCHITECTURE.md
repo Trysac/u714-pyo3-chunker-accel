@@ -7,9 +7,10 @@
 ## Core Modules
 
 - `blocks`: Parses Markdown into structural blocks (`heading`, `paragraph`, `list`, `code`, `table`, `blockquote`, `hr`) with line numbers, handling CRLF/CR as LF.
-- `chunk`: Implements token-limited chunking with overlap, heading sections, and splitting strategies (sentence, word, character). Uses SHA-256 for chunk hashing.
+- `chunk`: Options, chunk types, validation and SHA-256 hashing.
+- `pack`: Packs blocks into chunks with overlap, heading sections and splitting by line, sentence, word or character.
 - `token`: Default token counter (Unicode characters / 4, rounded up).
-- `error`: Single error type `ChunkerError` with machine-readable codes `invalid_options` and `input_too_large`.
+- `error`: Single error type `ChunkerError` with machine-readable codes `invalid_options`, `input_too_large` and `invalid_counter`.
 - `python`: PyO3 bindings mapping Rust types to Python classes and functions.
 
 ## Design Decisions

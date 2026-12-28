@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `ChunkOptions` validates every argument: non-integers, `bool`, negatives, zero `max_tokens`/`max_chars` and `respect_headings_level` outside 1-6 raise `ChunkerError` with code `invalid_options`.
+- `ChunkOptions` validates every argument: non-integers, `bool`, negatives, zero `max_tokens`/`max_chars` and `respect_headings_level` outside 0-6 raise `ChunkerError` with code `invalid_options`.
 - `Block.level` returns `None` for non-heading blocks.
 - `chunk_markdown` and `parse_blocks` raise `ChunkerError` with code `invalid_options` when the text is not a `str`; `parse_blocks` raises `input_too_large` above 10,000,000 characters.
 - `ChunkerError` subclasses `ValueError`.
@@ -17,6 +17,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A list item interrupts a paragraph only when it has content and is a bullet or an ordered item numbered `1`; `para\n2. y` stays one paragraph.
 - Lines indented by four spaces or a tab form an indented code block, checked before headings and lists, as in smart-chunker.
 - A table needs a header and a delimiter row with the same number of cells; a table never interrupts a paragraph.
+
+### Fixed
+
+- Parsing and packing now port smart-chunker: consecutive headings stay with their body, blank lines and the overlap prefix are part of `Chunk.text`, and quote and list continuation lines stay in their block.
+- `Block`, `Chunk` and `ChunkOptions` compare and hash by value, with a dataclass-style `repr`; `Block.text` and `Chunk.index` are readable from Python.
+- A counter that returns a `bool` or a negative number raises `invalid_counter`; passing `None` as an option raises `invalid_options`.
+- Breaking: `counter` is keyword-only, the first parameter is named `markdown`, and `Chunk.kind` is derived from `kinds`. In Rust, `Block` has a new `text` field.
 
 ### Added
 
